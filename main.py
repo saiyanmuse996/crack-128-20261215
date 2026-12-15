@@ -71,17 +71,26 @@ def factor_into(n, out):
         n = stack.pop()
         if n == 1:
             continue
-        if is_prime(n):
-            out.append(n)
-            continue
         r = isqrt(n)
         if r * r == n:
             stack.append(r)
             stack.append(r)
             continue
-        d = brent(n)
-        stack.append(d)
-        stack.append(n // d)
+        if is_prime(n):
+            out.append(n)
+            continue
+        r = round(n ** (1 / 3))
+        for cand in (r - 2, r - 1, r, r + 1, r + 2):
+            if cand > 1 and cand * cand * cand == n:
+                stack.append(cand)
+                stack.append(cand)
+                stack.append(cand)
+                break
+        else:
+            d = brent(n)
+            stack.append(d)
+            stack.append(n // d)
+        continue
 
 
 def solve_one(x):
