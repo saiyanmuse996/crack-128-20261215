@@ -47,7 +47,7 @@ def brent(n):
                     step = 128
                 for _ in range(step):
                     y = (y * y + c) % n
-                    q = q * abs(x - y) % n
+                    q = q * (x - y) % n
                 g = gcd(q, n)
                 k += step
             r <<= 1
@@ -55,7 +55,7 @@ def brent(n):
             g = 1
             while g == 1:
                 ys = (ys * ys + c) % n
-                g = gcd(abs(x - ys), n)
+                g = gcd(x - ys, n)
             if g != n:
                 return g
             c += 2
@@ -64,36 +64,75 @@ def brent(n):
             return g
 
 
-def factor_into(n, out):
-    # n > 1, no prime factor <= 10000 (already stripped), n composite or prime
-    stack = [n]
-    while stack:
-        n = stack.pop()
-        if n == 1:
-            continue
-        r = isqrt(n)
-        if r * r == n:
-            stack.append(r)
-            stack.append(r)
-            continue
-        if is_prime(n):
-            out.append(n)
-            continue
-        r = round(n ** (1 / 3))
-        for cand in (r - 2, r - 1, r, r + 1, r + 2):
-            if cand > 1 and cand * cand * cand == n:
-                stack.append(cand)
-                stack.append(cand)
-                stack.append(cand)
+def packed_divisors(hard):
+    # CRT-packed Pollard-Brent: one rho walk modulo the product of a group
+    # of moduli advances every component at once; a batched gcd against the
+    # product extracts a factor for whichever components have collided.
+    res = {}
+    hard = sorted(hard)
+    for start in range(0, len(hard), 8):
+        group = hard[start:start + 8]
+        mod = 1
+        for n in group:
+            mod *= n
+        y = 2
+        q = 1
+        r = 1
+        while group:
+            x = y
+            for _ in range(r):
+                y = (y * y + 1) % mod
+            k = 0
+            solved = []
+            while k < r and not solved:
+                ys = y
+                step = r - k
+                if step > 128:
+                    step = 128
+                for _ in range(step):
+                    y = (y * y + 1) % mod
+                    q = q * (x - y) % mod
+                g = gcd(q, mod)
+                k += step
+                if g > 1:
+                    for n in group:
+                        gn = gcd(g, n)
+                        if 1 < gn < n:
+                            res[n] = gn
+                            solved.append(n)
+                        elif gn == n:
+                            yi = ys % n
+                            xi = x % n
+                            d = 1
+                            while d == 1:
+                                yi = (yi * yi + 1) % n
+                                d = gcd(xi - yi, n)
+                            res[n] = d if d < n else brent(n)
+                            solved.append(n)
+                    if not solved:
+                        for n in group:
+                            res[n] = brent(n)
+                        solved = list(group)
+            if solved:
+                group = [n for n in group if n not in res]
+                if not group:
+                    break
+                mod = 1
+                for n in group:
+                    mod *= n
+                y %= mod
+                q = 1
+                r = 1
+                continue
+            r <<= 1
+            if r > 1 << 22:
+                for n in group:
+                    res[n] = brent(n)
                 break
-        else:
-            d = brent(n)
-            stack.append(d)
-            stack.append(n // d)
-        continue
+    return res
 
 
-def solve_one(x):
+def strip_small(x):
     out = []
     g = gcd(x, PRIM)
     if g > 1:
@@ -113,23 +152,66 @@ def solve_one(x):
             while x % p == 0:
                 x //= p
                 out.append(p)
-    if x > 1:
-        factor_into(x, out)
-        out.sort()
-    return " ".join(map(str, out))
+    return x, out
+
+
+def solve_all(nums):
+    outs = [None] * len(nums)
+    work = []
+    cache = {}
+    for i, x in enumerate(nums):
+        if x in cache:
+            outs[i] = cache[x]
+            continue
+        rest, out = strip_small(x)
+        outs[i] = out
+        if rest > 1:
+            work.append((i, rest))
+    while work:
+        hard = {}
+        nxt = []
+        for i, n in work:
+            if n == 1:
+                continue
+            r = isqrt(n)
+            if r * r == n:
+                nxt.append((i, r))
+                nxt.append((i, r))
+                continue
+            if is_prime(n):
+                outs[i].append(n)
+                continue
+            c = round(n ** (1 / 3))
+            for cand in (c - 2, c - 1, c, c + 1, c + 2):
+                if cand > 1 and cand * cand * cand == n:
+                    nxt.append((i, cand))
+                    nxt.append((i, cand))
+                    nxt.append((i, cand))
+                    break
+            else:
+                hard.setdefault(n, []).append(i)
+        work = nxt
+        if hard:
+            divs = packed_divisors(list(hard))
+            for n, idxs in hard.items():
+                d = divs[n]
+                for i in idxs:
+                    work.append((i, d))
+                    work.append((i, n // d))
+    lines = []
+    for i, x in enumerate(nums):
+        if isinstance(outs[i], str):
+            lines.append(outs[i])
+        else:
+            s = " ".join(map(str, sorted(outs[i])))
+            cache[x] = s
+            lines.append(s)
+    return lines
 
 
 name = listdir("/input")[0]
 with open("/input/" + name, "rb") as f:
     data = f.read()
 nums = list(map(int, data.split()))
-cache = {}
-lines = []
-for x in nums[1:]:
-    s = cache.get(x)
-    if s is None:
-        s = solve_one(x)
-        cache[x] = s
-    lines.append(s)
 with open("/output/" + name[:-3] + ".out", "w") as f:
-    f.write("\n".join(lines))
+    f.write("\n".join(solve_all(nums[1:])))
